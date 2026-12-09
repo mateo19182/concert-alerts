@@ -124,7 +124,7 @@ def source_alert(sources):
             + "\nListings from these sources may be missing until the next successful check.")
 
 
-DEFAULT_NOTIFY_COMMAND = ("hermes", "send", "-q", "--to", "telegram")
+DEFAULT_NOTIFY_COMMAND = ("tg", "send", "-q", "--html")
 
 
 def send_message(text, command=DEFAULT_NOTIFY_COMMAND):

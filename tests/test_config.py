@@ -38,7 +38,7 @@ def test_config_needs_a_library_and_resolves_paths_beside_itself(tmp_path):
     assert config["artists_file"] == tmp_path / "artists.txt"
     assert config["state_db"] == tmp_path / "state/events.db"
     assert config["report"] == tmp_path / "state/latest.json"
-    assert config["notify_command"] == ("hermes", "send", "-q", "--to", "telegram")
+    assert config["notify_command"] == ("tg", "send", "-q", "--html")
     for bad in ({"country": "Spain"}, {"notify_command": []}, {"preferred_areas": [{"cities": ["X"]}]}):
         with pytest.raises(ValueError):
             read_config(write_config(tmp_path, artists_file="a.txt", **bad))

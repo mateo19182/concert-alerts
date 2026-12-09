@@ -14,5 +14,5 @@
   "dice_enabled": false,
   "dice_notify": false,
   "dice_page_budget": 150,
-  "notify_command": ["hermes", "send", "-q", "--to", "telegram"]
+  "notify_command": ["tg", "send", "-q", "--html"]
 }
