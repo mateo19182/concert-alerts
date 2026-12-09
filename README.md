@@ -4,7 +4,7 @@ Get a message when an artist in your music library announces a concert in your c
 
 It reads your artists (a [Navidrome](https://www.navidrome.org/) database or a plain text list),
 checks Ticketmaster, Resident Advisor and DICE, and sends a digest of new and changed dates
-through any command you choose (by default [Hermes](https://github.com/NousResearch/hermes-agent)
+through any command you choose (by default `tg send --html`, a small Telegram sender
 to Telegram). It runs once, so schedule it daily with systemd or cron.
 
 ```
@@ -52,7 +52,7 @@ resolved from its directory. Use `--config PATH` or `CONCERT_ALERTS_CONFIG` to p
 | `dice_places` | Spanish cities | City slugs that select DICE event URLs, required outside Spain. |
 | `dice_page_budget` | `150` | DICE event pages fetched per run. |
 | `artist_overrides` | `{}` | Provider artist ID → library artist ID, for ambiguous names. |
-| `notify_command` | `["hermes", "send", "-q", "--to", "telegram"]` | Run with the message appended as the last argument. Exit 0 means delivered. |
+| `notify_command` | `["tg", "send", "-q", "--html"]` | Run with the message appended as the last argument. Exit 0 means delivered. |
 | `user_agent` | `concert-alerts/<version>` | Sent to RA and DICE. |
 | `state_db`, `report` | `state/events.db`, `state/latest.json` | Delivery history and the last report. |
 
