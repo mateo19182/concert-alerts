@@ -111,6 +111,32 @@ def test_short_result_with_empty_page_is_incomplete(ra_event):
         reader(_listing_pages(ra_event, [[1, 2]], 3)).events(START, START + timedelta(days=365))
 
 
+def test_count_change_mid_sweep_restarts(ra_event):
+    totals = iter([3, 4, 4, 4])
+    def handle(request):
+        payload = json.loads(request.content)
+        if 'countries' in payload['query']:
+            return httpx.Response(200, json=area_response())
+        page = payload['variables']['page']
+        ids = [[1, 2], [3, 4]][page - 1] if page <= 2 else []
+        rows = [{'listingDate': ra_event['date'], 'event': {**ra_event, 'id': str(i)}} for i in ids]
+        return httpx.Response(200, json={'data': {'eventListings': {'totalResults': next(totals), 'data': rows}}})
+    p = reader(handle)
+    assert sorted(e['id'] for e in p.events(START, START + timedelta(days=365))) == ['1', '2', '3', '4']
+    assert p.requests == 5
+
+
+def test_count_that_keeps_changing_is_incomplete(ra_event):
+    totals = iter(range(4, 100))
+    def handle(request):
+        if 'countries' in json.loads(request.content)['query']:
+            return httpx.Response(200, json=area_response())
+        rows = [{'listingDate': ra_event['date'], 'event': ra_event}]
+        return httpx.Response(200, json={'data': {'eventListings': {'totalResults': next(totals), 'data': rows}}})
+    with pytest.raises(ProviderError, match='kept changing'):
+        reader(handle).events(START, START + timedelta(days=365))
+
+
 def test_ra_errors_are_bounded():
     p = reader(lambda _: httpx.Response(503), budget=2)
     with pytest.raises(ProviderError, match='budget'):
