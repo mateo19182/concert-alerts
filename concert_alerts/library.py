@@ -64,13 +64,15 @@ class ArtistIndex:
             self.names[name_key(artist.name)].add(artist.id)
             if artist.mbid:
                 self.mbids[artist.mbid.casefold()].add(artist.id)
-        if any(id not in self.artists for id in self.overrides.values()):
+        if any(id is not None and id not in self.artists for id in self.overrides.values()):
             raise ValueError("An artist override refers to an artist outside the library")
 
     def match(self, attraction):
         provider_id = str(attraction.get("id", ""))
         if provider_id in self.overrides:
-            return self.artists[self.overrides[provider_id]], None
+            # null marks a provider artist that only shares a name with a library artist.
+            target = self.overrides[provider_id]
+            return (self.artists[target] if target is not None else None), None
         # Use IDs when provided; a conflicting ID must never fall back to a name.
         mbids = attraction.get("externalLinks", {}).get("musicbrainz", [])
         ids = set()

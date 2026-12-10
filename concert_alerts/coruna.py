@@ -1,6 +1,6 @@
 """A Coruña city council culture agenda: the iCal feed behind its calendar, Concertos category.
 
-The feed names no performers, so these listings are saved and merged but match no artist alone.
+The feed names no performers; artists are matched by their full name in the title instead.
 """
 
 import re

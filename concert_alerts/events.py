@@ -357,9 +357,24 @@ def select_xceed_events(raw_events, index, start=None, end=None, region=Region()
     return selected, unresolved, unknown_locations
 
 
+def title_artists(index, title, prefix):
+    """Library artists whose full name appears in a title, for feeds that name no performers."""
+    text = f" {place_key(title)} "
+    found = {}
+    for name, ids in index.names.items():
+        key = place_key(name)
+        # Short names ("Dave") match too many titles; ambiguous ones match none.
+        if len(key) >= 5 and len(ids) == 1 and f" {key} " in text:
+            match, _ = index.match({"id": f"{prefix}:{key}", "name": name})
+            if match:
+                found[match.id] = match.name
+    return dict(sorted(found.items()))
+
+
 def select_coruna_events(raw_events, index, start=None, end=None, region=Region()):
     selected = []
     for raw in raw_events:
+        artists = title_artists(index, raw["title"], "coruna")
         for day in raw["dates"]:
             moment = datetime.fromisoformat(f"{day}T{raw['time'] or '23:59:00'}").replace(
                 tzinfo=ZoneInfo(region.timezone))
@@ -368,7 +383,8 @@ def select_coruna_events(raw_events, index, start=None, end=None, region=Region(
             id = "coruna:" + raw["uid"] + (f":{day}" if len(raw["dates"]) > 1 else "")
             selected.append(listing(
                 id, raw["title"], "A Coruña agenda", day, raw["time"], raw["venue"] or raw["address"],
-                raw["locality"], region, {}, [], raw["url"], status=raw["status"], postcode=raw["postal"]))
+                raw["locality"], region, artists, list(artists.values()), raw["url"], status=raw["status"],
+                postcode=raw["postal"]))
     return selected, [], []
 
 

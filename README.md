@@ -55,7 +55,7 @@ resolved from its directory. Use `--config PATH` or `CONCERT_ALERTS_CONFIG` to p
 | `xceed_enabled` | `false` | Add Xceed (club nights and festivals). |
 | `livesic_enabled` | `false` | Add Livesic (Spain only). |
 | `coruna_enabled` | `false` | Add the A Coruña city council's concert agenda (Spain only). |
-| `artist_overrides` | `{}` | Provider artist ID → library artist ID, for ambiguous names. |
+| `artist_overrides` | `{}` | Provider artist ID → library artist ID, for ambiguous names, or `null` for a namesake that is not your artist. |
 | `notify_command` | `["tg", "send", "-q", "--html"]` | Run with the message appended as the last argument. Exit 0 means delivered. |
 | `user_agent` | `concert-alerts/<version>` | Sent to RA and DICE. |
 | `state_db`, `report` | `state/events.db`, `state/latest.json` | Delivery history with every listing seen, and the last report. |
@@ -104,8 +104,10 @@ Copy them to `~/.config/systemd/user/`, adjust the paths and the alert command, 
 
 - **Matching.** MusicBrainz IDs when the provider gives them, otherwise exact names after Unicode
   and case normalisation. No fuzzy matching, no splitting of "A, B" credits, no guessing from event
-  titles. Ambiguous names need an `artist_overrides` entry (`ra:<id>`, `dice:<slug>`,
-  `xceed:<id>`, `livesic:<slug>` or the Ticketmaster attraction ID).
+  titles, except for the A Coruña agenda, which names no performers: there a library artist's full
+  name (five characters or more, not shared by two artists) must appear in the title. Ambiguous
+  names need an `artist_overrides` entry (`ra:<id>`, `dice:<slug>`, `xceed:<id>`, `livesic:<slug>`,
+  `coruna:<name>` or the Ticketmaster attraction ID); map a namesake to `null` to ignore it.
 - **Updates.** A date is sent again only if its date, time, venue, matched lineup or status
   (cancelled, postponed, rescheduled) changes. Going on sale, title or URL changes are not updates,
   nor is a lineup that shrinks because a source was missing. A listing that disappears is never
@@ -140,8 +142,25 @@ Copy them to `~/.config/systemd/user/`, adjust the paths and the alert command, 
   live music agenda, one performer per listing, cached for six hours. It relays other sites, so many
   of its listings merge into shows from the sources above.
 - **A Coruña agenda**: the iCal feed behind the Concello da Coruña culture calendar (Concertos). It
-  names no performers, so its listings are saved and merged but never alert on their own. Check the
+  names no performers, so artists are matched by name in the title (see Matching). Check the
   council's terms before reusing its data beyond private alerts.
+
+### Possible later sources
+
+Checked in December 2026; none is wired in yet.
+
+| Source | Coverage | How | Blocker |
+| --- | --- | --- | --- |
+| [Agenda de Cultura de Galicia](https://datos.gob.es/es/catalogo/a12002994-agenda-de-cultura-de-galicia1) | Galicia | Xunta open data | Livesic already relays part of it |
+| [Kulturklik](https://opendata.euskadi.eus) and other regional/city open-data agendas (Madrid, Catalunya, Zaragoza, Castilla y León) | Their region | Open data, usually CC BY | One reader each; Livesic relays some |
+| [Fever](https://developer.feverup.com) | Spain, Europe | Official API (MCP) | Machine credentials by email to data-ai@feverup.com |
+| Entradas.com (Eventim), El Corte Inglés | Spain | Affiliate product feeds (AWIN) | Affiliate sign-up |
+| Wegow | Spain | Undocumented public API | Unofficial, may break |
+| Ataquilla | Galicia | Website only | Cloudflare bot challenge; Livesic relays some |
+| Shotgun | Club nights | Organiser API only | No public search |
+| Bandsintown | Worldwide, per artist | Artist API | Partners only, one key per artist |
+| Songkick | Worldwide | API | No new keys; licences from $500/month |
+| Eventbrite | Worldwide | API | Event search closed in 2019 |
 
 Coverage is never complete: other ticket sites (Ataquilla, for one, blocks automated access),
 unlinked artists and undated announcements are missed. No result means unknown, not "no concerts".

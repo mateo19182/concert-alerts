@@ -266,3 +266,21 @@ def test_sync_saves_unmatched_listings_and_merges_new_sources(tmp_path):
     db = sqlite3.connect(config["state_db"])
     shows = dict(db.execute("SELECT id, show_id FROM listings"))
     assert shows["coruna:9"] == "livesic:1" and shows["livesic:2"] == "livesic:2"
+
+
+def test_coruna_titles_name_library_artists(spain):
+    index = ArtistIndex([Artist("bun", "Bunbury"), Artist("dave", "Dave"), Artist("kase", "Kase.O"),
+                         Artist("raph", "Raphael")], {"coruna:raphael": None})
+    raw = [{"uid": str(i), "title": title, "dates": ["2027-01-16"], "time": "21:00:00", "venue": "Coliseum",
+            "address": "", "postal": "15008", "locality": "A Coruña", "status": "listed", "url": ""}
+           for i, title in enumerate(["Concerto de BUNBURY - Nuevas Mutaciones", "Kase.O — Camisa de Fuerza",
+                                      "Dave Brubeck tribute", "Raphael en concerto", "Bunburyano"])]
+    events = select_coruna_events(raw, index, START, END, spain)[0]
+    assert [e["artists"] for e in events] == [{"bun": "Bunbury"}, {"kase": "Kase.O"}, {}, {}, {}]
+    assert events[0]["performers"] == ["Bunbury"]
+
+
+def test_null_override_blocks_a_name_only_match():
+    index = ArtistIndex([Artist("dave", "Dave")], {"xceed:dj-dave": None})
+    assert index.match({"id": "xceed:dj-dave", "name": "Dave"}) == (None, None)
+    assert index.match({"id": "livesic:dave", "name": "Dave"})[0].id == "dave"
