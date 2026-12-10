@@ -72,6 +72,44 @@ class ResidentAdvisor:
             except (ValueError, AttributeError):
                 raise ProviderError("RA returned invalid data or GraphQL errors; source incomplete") from None
 
+    def _sweep(self, area_ids, dates):
+        found, listings, page, total, received = {}, set(), 1, None, 0
+        while True:
+            data = self._query(EVENTS_QUERY, {
+                "filters": {"areas": {"any": area_ids}, "listingDate": {"gte": dates[0], "lte": dates[1]}},
+                "page": page, "pageSize": 100,
+            })["eventListings"]
+            count = int(data["totalResults"])
+            if count < 0:
+                raise ValueError
+            if total is not None and count != total:
+                return None
+            total = count
+            rows = data["data"]
+            if not isinstance(rows, list) or (received < total and not rows):
+                raise ValueError
+            received += len(rows)
+            previous = len(listings)
+            for row in rows:
+                event = row["event"]
+                if (not event.get("id") or not isinstance(event.get("title"), str)
+                        or not isinstance(event.get("date"), str)
+                        or not isinstance(event.get("artists"), list)):
+                    raise ValueError
+                # Multi-day listings can repeat the same event on different days.
+                listings.add((event["id"], row.get("listingDate", event["date"])))
+                found[str(event["id"])] = event
+            if len(listings) == previous and len(listings) < total:
+                raise ProviderError("RA pagination made no progress; source incomplete")
+            # RA's page order is not stable: a listing can appear on two pages, so another one
+            # may have been skipped. Stop on rows received, and record the repeats.
+            if received >= total:
+                self.duplicate_rows = received - len(listings)
+                if self.duplicate_rows > max(5, total // 50):
+                    raise ProviderError("RA repeated too many listings across pages; source incomplete")
+                return found
+            page += 1
+
     def events(self, start, end):
         dates = [start.date().isoformat(), end.date().isoformat()]
         if self.cache_path and self.cache_path.exists():
@@ -91,40 +129,13 @@ class ResidentAdvisor:
             area_ids = [int(area["id"]) for area in self.areas]
             if not area_ids:
                 raise ValueError
-            found, listings, page, total, received = {}, set(), 1, None, 0
-            while True:
-                data = self._query(EVENTS_QUERY, {
-                    "filters": {"areas": {"any": area_ids}, "listingDate": {"gte": dates[0], "lte": dates[1]}},
-                    "page": page, "pageSize": 100,
-                })["eventListings"]
-                count = int(data["totalResults"])
-                if count < 0 or (total is not None and count != total):
-                    raise ProviderError("RA result count changed; source incomplete")
-                total = count
-                rows = data["data"]
-                if not isinstance(rows, list) or (received < total and not rows):
-                    raise ValueError
-                received += len(rows)
-                previous = len(listings)
-                for row in rows:
-                    event = row["event"]
-                    if (not event.get("id") or not isinstance(event.get("title"), str)
-                            or not isinstance(event.get("date"), str)
-                            or not isinstance(event.get("artists"), list)):
-                        raise ValueError
-                    # Multi-day listings can repeat the same event on different days.
-                    listings.add((event["id"], row.get("listingDate", event["date"])))
-                    found[str(event["id"])] = event
-                if len(listings) == previous and len(listings) < total:
-                    raise ProviderError("RA pagination made no progress; source incomplete")
-                # RA's page order is not stable: a listing can appear on two pages, so another one
-                # may have been skipped. Stop on rows received, and record the repeats.
-                if received >= total:
-                    self.duplicate_rows = received - len(listings)
-                    if self.duplicate_rows > max(5, total // 50):
-                        raise ProviderError("RA repeated too many listings across pages; source incomplete")
+            # Listings get added or removed while we page; restart the sweep when the count shifts.
+            for _ in range(3):
+                found = self._sweep(area_ids, dates)
+                if found is not None:
                     break
-                page += 1
+            else:
+                raise ProviderError("RA result count kept changing; source incomplete")
         except (KeyError, TypeError, ValueError, StopIteration):
             raise ProviderError("RA returned incomplete area or event data") from None
         events = list(found.values())
