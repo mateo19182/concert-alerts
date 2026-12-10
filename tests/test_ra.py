@@ -162,7 +162,7 @@ def test_namespaced_ra_override_and_missing_linked_artists(ra_event):
     assert select_ra_events([ra_event], index)[0][0]['artists'] == {'four': 'Four Tet'}
     ra_event['artists'] = []
     events, issues, _ = select_ra_events([ra_event], index)
-    assert not events and issues[0]['reason'] == 'no linked RA artists'
+    assert events[0]['artists'] == {} and issues[0]['reason'] == 'no linked RA artists'
 
 
 def test_duplicate_keeps_delivery_identity_across_outages_and_restart(tmp_path, ra_event):
@@ -197,14 +197,14 @@ def test_ra_seen_first_does_not_repeat_when_ticketmaster_arrives(tmp_path, ra_ev
     state.close()
 
 
-def test_uncertain_duplicates_remain_separate(tmp_path, ra_event):
+def test_shows_with_different_known_start_times_remain_separate(tmp_path, ra_event):
     event = select_ra_events([ra_event], ArtistIndex([Artist('four', 'Four Tet')]))[0][0]
     state = State(tmp_path / 'events.db')
     other = {**event, 'id': 'tm', 'source': 'Ticketmaster', 'time': '23:00:00'}
     assert len(state.reconcile([other, event])[0]) == 2
-    other['time'] = event['time']
-    other['time_unknown'] = True
-    assert len(state.reconcile([other, event])[0]) == 2
+    # An unannounced start is not a different one.
+    other.update(time=event['time'], time_unknown=True)
+    assert len(state.reconcile([other, event])[0]) == 1
     state.close()
 
 
@@ -232,7 +232,7 @@ def test_non_performance_and_unlocated_listings_stay_out_of_alerts(ra_event):
     index = ArtistIndex([Artist('four', 'Four Tet')])
     listening = {**ra_event, 'title': 'Listening Session — Four Tet'}
     events, issues, _ = select_ra_events([listening], index)
-    assert not events and 'performance unconfirmed' in issues[0]['reason']
+    assert events[0]['artists'] == {} and 'performance unconfirmed' in issues[0]['reason']
     unlocated = copy.deepcopy(ra_event)
     unlocated['venue'].update(name='TBA', address=None)
     events, _, locations = select_ra_events([unlocated], index)

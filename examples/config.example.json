@@ -14,5 +14,8 @@
   "dice_enabled": false,
   "dice_notify": false,
   "dice_page_budget": 150,
+  "xceed_enabled": false,
+  "livesic_enabled": false,
+  "coruna_enabled": false,
   "notify_command": ["tg", "send", "-q", "--html"]
 }
