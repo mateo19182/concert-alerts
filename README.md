@@ -3,7 +3,8 @@
 Get a message when an artist in your music library announces a concert in your country.
 
 It reads your artists (a [Navidrome](https://www.navidrome.org/) database or a plain text list),
-checks Ticketmaster, Resident Advisor and DICE, and sends a digest of new and changed dates
+checks Ticketmaster, Resident Advisor, DICE, Xceed, Livesic and the A Coruña city agenda, and sends a
+digest of new and changed dates
 through any command you choose (by default `tg send --html`, a small Telegram sender
 to Telegram). It runs once, so schedule it daily with systemd or cron.
 
@@ -51,10 +52,13 @@ resolved from its directory. Use `--config PATH` or `CONCERT_ALERTS_CONFIG` to p
 | `dice_enabled`, `dice_notify` | `false` | Add DICE to the report; `dice_notify` also sends its dates. |
 | `dice_places` | Spanish cities | City slugs that select DICE event URLs, required outside Spain. |
 | `dice_page_budget` | `150` | DICE event pages fetched per run. |
-| `artist_overrides` | `{}` | Provider artist ID → library artist ID, for ambiguous names. |
+| `xceed_enabled` | `false` | Add Xceed (club nights and festivals). |
+| `livesic_enabled` | `false` | Add Livesic (Spain only). |
+| `coruna_enabled` | `false` | Add the A Coruña city council's concert agenda (Spain only). |
+| `artist_overrides` | `{}` | Provider artist ID → library artist ID, for ambiguous names, or `null` for a namesake that is not your artist. |
 | `notify_command` | `["tg", "send", "-q", "--html"]` | Run with the message appended as the last argument. Exit 0 means delivered. |
 | `user_agent` | `concert-alerts/<version>` | Sent to RA and DICE. |
-| `state_db`, `report` | `state/events.db`, `state/latest.json` | Delivery history and the last report. |
+| `state_db`, `report` | `state/events.db`, `state/latest.json` | Delivery history with every listing seen, and the last report. |
 
 A preferred area matches on any of its city names, state/province names, state codes
 (Ticketmaster's, without the country prefix) or postcode prefixes. The first matching area
@@ -83,6 +87,15 @@ Review `state/latest.json` before the first `--send`: `events` are the matches,
 `unresolved_artists` are provider names that matched nothing or more than one artist, and
 `sources` shows each provider's status. A dry run never consumes pending dates.
 
+Every listing from every source is kept in the `listings` table of `state_db`, matched or not,
+with the date it was first and last seen; listings of one show share a `show_id`. Query it for
+"what's on in city X on date Y":
+
+```sh
+sqlite3 -readonly state/events.db \
+  "SELECT date, city, name, source FROM listings WHERE date='2027-03-19' AND city LIKE '%Coruña%'"
+```
+
 [`deploy/`](deploy) has systemd user units for a daily run at 18:00 and a failure alert.
 Copy them to `~/.config/systemd/user/`, adjust the paths and the alert command, then
 `systemctl --user enable --now concert-alerts.timer`.
@@ -91,13 +104,20 @@ Copy them to `~/.config/systemd/user/`, adjust the paths and the alert command, 
 
 - **Matching.** MusicBrainz IDs when the provider gives them, otherwise exact names after Unicode
   and case normalisation. No fuzzy matching, no splitting of "A, B" credits, no guessing from event
-  titles. Ambiguous names need an `artist_overrides` entry (`ra:<id>`, `dice:<slug>` or the
-  Ticketmaster attraction ID).
+  titles, except for the A Coruña agenda, which names no performers: there a library artist's full
+  name (five characters or more, not shared by two artists) must appear in the title. Ambiguous
+  names need an `artist_overrides` entry (`ra:<id>`, `dice:<slug>`, `xceed:<id>`, `livesic:<slug>`,
+  `coruna:<name>` or the Ticketmaster attraction ID); map a namesake to `null` to ignore it.
 - **Updates.** A date is sent again only if its date, time, venue, matched lineup or status
-  (cancelled, postponed, rescheduled) changes. Going on sale, title or URL changes are not updates.
-  A listing that disappears is never reported as cancelled.
-- **Duplicates.** The same show from two sources (same local date and time, city, venue and a shared
-  artist) is merged and alerted once.
+  (cancelled, postponed, rescheduled) changes. Going on sale, title or URL changes are not updates,
+  nor is a lineup that shrinks because a source was missing. A listing that disappears is never
+  reported as cancelled.
+- **Duplicates.** Listings from two sources are one show when they share the local date and city
+  (or venue, where a source only names a region), their known start times are at most an hour apart,
+  and they share a performer; without a shared performer, the venue must match (ignoring words such
+  as "Sala" and the city) and the titles must be alike or one must name the other's performer. Such a
+  show is alerted once, under the first source that delivered it. Two shows by one artist at
+  different known times stay separate.
 - **Long tours.** Artists with many dates are limited to preferred areas; hidden dates stay pending,
   and each group says how many other dates were hidden.
 - **Failures.** A source that fails is reported in the run and, when sending, in an extra
@@ -116,9 +136,34 @@ Copy them to `~/.config/systemd/user/`, adjust the paths and the alert command, 
   requests, only new or changed pages. DICE has no public listings API; the author uses it with
   DICE's permission, so ask DICE before enabling it. Fill the cache once outside the timer with
   `concert-alerts dice-cache --pages 1500`.
+- **Xceed** [Open Event API](https://docs.xceed.me): open, no key. Every Xceed city in the country,
+  cached for six hours. Lineups are often missing; those nights are saved but match no artist.
+- **Livesic** [open data](https://livesic.com/datos-abiertos) (CC BY 4.0, "Datos: Livesic"): Spain's
+  live music agenda, one performer per listing, cached for six hours. It relays other sites, so many
+  of its listings merge into shows from the sources above.
+- **A Coruña agenda**: the iCal feed behind the Concello da Coruña culture calendar (Concertos). It
+  names no performers, so artists are matched by name in the title (see Matching). Check the
+  council's terms before reusing its data beyond private alerts.
 
-Coverage is never complete: other ticket sites, unlinked artists and undated announcements are
-missed. No result means unknown, not "no concerts".
+### Possible later sources
+
+Checked in December 2026; none is wired in yet.
+
+| Source | Coverage | How | Blocker |
+| --- | --- | --- | --- |
+| [Agenda de Cultura de Galicia](https://datos.gob.es/es/catalogo/a12002994-agenda-de-cultura-de-galicia1) | Galicia | Xunta open data | Livesic already relays part of it |
+| [Kulturklik](https://opendata.euskadi.eus) and other regional/city open-data agendas (Madrid, Catalunya, Zaragoza, Castilla y León) | Their region | Open data, usually CC BY | One reader each; Livesic relays some |
+| [Fever](https://developer.feverup.com) | Spain, Europe | Official API (MCP) | Machine credentials by email to data-ai@feverup.com |
+| Entradas.com (Eventim), El Corte Inglés | Spain | Affiliate product feeds (AWIN) | Affiliate sign-up |
+| Wegow | Spain | Undocumented public API | Unofficial, may break |
+| Ataquilla | Galicia | Website only | Cloudflare bot challenge; Livesic relays some |
+| Shotgun | Club nights | Organiser API only | No public search |
+| Bandsintown | Worldwide, per artist | Artist API | Partners only, one key per artist |
+| Songkick | Worldwide | API | No new keys; licences from $500/month |
+| Eventbrite | Worldwide | API | Event search closed in 2019 |
+
+Coverage is never complete: other ticket sites (Ataquilla, for one, blocks automated access),
+unlinked artists and undated announcements are missed. No result means unknown, not "no concerts".
 
 ## Development
 

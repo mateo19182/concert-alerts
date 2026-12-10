@@ -9,14 +9,18 @@ from pathlib import Path
 from functools import partial
 
 from . import USER_AGENT
+from .coruna import Coruna
 from .dice import SPAIN_PLACES, Dice, fill_cache
-from .events import select_dice_events, select_events, select_ra_events
+from .events import (select_coruna_events, select_dice_events, select_events, select_livesic_events,
+                     select_ra_events, select_xceed_events)
+from .livesic import Livesic
 from .library import ArtistIndex, artist_file_catalogue, library_catalogue
 from .notify import DEFAULT_NOTIFY_COMMAND, deliver, select_digest_dates, send_message, source_alert
 from .region import Region
 from .state import State, run_lock
 from .ticketmaster import ProviderError, Ticketmaster
 from .ra import ResidentAdvisor
+from .xceed import Xceed
 
 
 DEFAULT_CONFIG = Path(os.environ.get("CONCERT_ALERTS_CONFIG")
@@ -35,7 +39,7 @@ def read_config(path):
         raise ValueError("notify_command must be a non-empty list of strings")
     data["notify_command"] = tuple(command)
     data["max_nationwide_dates"] = int(data.get("max_nationwide_dates", 3))
-    for key in ("ra_enabled", "dice_enabled", "dice_notify"):
+    for key in ("ra_enabled", "dice_enabled", "dice_notify", "livesic_enabled", "xceed_enabled", "coruna_enabled"):
         if not isinstance(data.get(key, False), bool):
             raise ValueError(f"{key} must be a JSON boolean")
     data["dice_page_budget"] = int(data.get("dice_page_budget", 150))
@@ -65,7 +69,7 @@ def dice_options(config, region):
 
 
 def sync(config, raw_events=None, send=False, provider_factory=Ticketmaster, ra_factory=ResidentAdvisor,
-         dice_factory=Dice):
+         dice_factory=Dice, livesic_factory=Livesic, xceed_factory=Xceed, coruna_factory=Coruna):
     region = Region.from_config(config)
     user_agent = config.get("user_agent", USER_AGENT)
     notify = partial(send_message, command=tuple(config.get("notify_command", DEFAULT_NOTIFY_COMMAND)))
@@ -74,64 +78,63 @@ def sync(config, raw_events=None, send=False, provider_factory=Ticketmaster, ra_
     if not index.artists:
         raise ValueError("No published library artists found; sync stopped")
     with run_lock(config["state_db"]):
-        requests = 0
-        ra_events, dice_events, sources = [], [], {}
+        requests, sources, fetched = 0, {}, {}
         start = datetime.now(timezone.utc).replace(microsecond=0)
         end = start + timedelta(days=int(config.get("lookahead_days", 365)))
-        if raw_events is None:
-            raw_events = []
+        cache = Path(config["state_db"]).parent
+
+        def fetch(name, make, stats=lambda provider: {}):
+            nonlocal requests
             provider = None
             try:
-                provider = provider_factory(config.get("ticketmaster_api_key", ""), country=region.country)
-                raw_events = provider.events(start, end)
-                sources["Ticketmaster"] = {"status": "ok", "events": len(raw_events)}
-            except (ProviderError, ValueError) as error:
-                sources["Ticketmaster"] = {"status": "unavailable", "error": str(error)}
+                provider = make()
+                events = provider.events(start, end)
+                sources[name] = {"status": "ok", "events": len(events), **stats(provider)}
+                return events
+            except (ProviderError, ValueError, OSError) as error:
+                message = f"{name} cache unavailable" if isinstance(error, OSError) else str(error)
+                sources[name] = {"status": "unavailable", "error": message}
+                return []
             finally:
                 if provider:
                     requests += getattr(provider, "requests", 0)
                     provider.close()
+
+        cached = lambda provider: {"cached": provider.cache_used}
+        if raw_events is None:
+            raw_events = fetch("Ticketmaster", lambda: provider_factory(
+                config.get("ticketmaster_api_key", ""), country=region.country))
             if config.get("ra_enabled", False):
-                provider = ra_factory(cache_path=Path(config["state_db"]).parent / "ra-cache.json",
-                                      country=region.country, user_agent=user_agent)
-                try:
-                    ra_events = provider.events(start, end)
-                    sources["Resident Advisor"] = {"status": "ok", "events": len(ra_events),
-                                                    "cached": provider.cache_used, "areas": provider.areas,
-                                                    "duplicate_rows": getattr(provider, "duplicate_rows", 0)}
-                except (ProviderError, OSError) as error:
-                    message = str(error) if isinstance(error, ProviderError) else "RA cache unavailable"
-                    sources["Resident Advisor"] = {"status": "unavailable", "error": message}
-                finally:
-                    requests += provider.requests
-                    provider.close()
+                fetched["ra"] = fetch("Resident Advisor", lambda: ra_factory(
+                    cache_path=cache / "ra-cache.json", country=region.country, user_agent=user_agent),
+                    lambda p: {"cached": p.cache_used, "areas": p.areas,
+                               "duplicate_rows": getattr(p, "duplicate_rows", 0)})
             if config.get("dice_enabled", False):
-                provider = dice_factory(cache_path=Path(config["state_db"]).parent / "dice-cache.json",
-                                        page_budget=config.get("dice_page_budget", 150),
-                                        **dice_options(config, region))
-                try:
-                    dice_events = provider.events(start, end)
-                    sources["DICE"] = {"status": "ok", "events": len(dice_events),
-                                       "pages_fetched": provider.pages_fetched, "pending": provider.pending}
-                except (ProviderError, OSError) as error:
-                    message = str(error) if isinstance(error, ProviderError) else "DICE cache unavailable"
-                    sources["DICE"] = {"status": "unavailable", "error": message}
-                finally:
-                    requests += provider.requests
-                    provider.close()
+                fetched["dice"] = fetch("DICE", lambda: dice_factory(
+                    cache_path=cache / "dice-cache.json", page_budget=config.get("dice_page_budget", 150),
+                    **dice_options(config, region)), lambda p: {"pages_fetched": p.pages_fetched, "pending": p.pending})
+            if config.get("xceed_enabled", False):
+                fetched["xceed"] = fetch("Xceed", lambda: xceed_factory(
+                    cache_path=cache / "xceed-cache.json", country=region.country, user_agent=user_agent), cached)
+            if config.get("livesic_enabled", False):
+                fetched["livesic"] = fetch("Livesic", lambda: livesic_factory(
+                    cache_path=cache / "livesic-cache.json", user_agent=user_agent), cached)
+            if config.get("coruna_enabled", False):
+                fetched["coruna"] = fetch("A Coruña agenda", lambda: coruna_factory(user_agent=user_agent))
             if not any(source["status"] == "ok" for source in sources.values()):
                 raise ProviderError("All configured event sources are unavailable; no notifications sent")
-        events, unresolved, unknown_locations = select_events(raw_events, index, region)
-        ra_matches, ra_unresolved, ra_locations = select_ra_events(ra_events, index, start, end, region)
-        events.extend(ra_matches)
-        unresolved.extend(ra_unresolved)
-        unknown_locations.extend(ra_locations)
-        dice_matches, dice_unresolved, dice_locations = select_dice_events(dice_events, index, start, end, region)
-        events.extend(dice_matches)
-        unresolved.extend(dice_unresolved)
-        unknown_locations.extend(dice_locations)
+        # Order sets which source names a show seen in several.
+        listings, unresolved, unknown_locations = select_events(raw_events, index, region)
+        for key, select in (("ra", select_ra_events), ("dice", select_dice_events), ("xceed", select_xceed_events),
+                            ("livesic", select_livesic_events), ("coruna", select_coruna_events)):
+            selected, issues, locations = select(fetched.get(key, []), index, start, end, region)
+            listings.extend(selected)
+            unresolved.extend(issues)
+            unknown_locations.extend(locations)
+        events = [event for event in listings if event["artists"]]
         state = State(config["state_db"])
         try:
+            shows = state.save_listings(listings)
             events, duplicates = state.reconcile(events)
             events.sort(key=lambda e: (not bool(e["highlight"]), e["date"], e["name"], e["id"]))
             pending = state.observe(events)
@@ -142,7 +145,8 @@ def sync(config, raw_events=None, send=False, provider_factory=Ticketmaster, ra_
             report = {
                 "checked_at": datetime.now(timezone.utc).isoformat(),
                 "mode": "send" if send else "dry-run", "library_artists": len(index.artists),
-                "provider_events": len(raw_events) + len(ra_events) + len(dice_events), "provider_requests": requests,
+                "provider_events": len(raw_events) + sum(map(len, fetched.values())), "provider_requests": requests,
+                "listings": {"saved": len(listings), "shows": shows},
                 "matching_events": len(events), "pending_notifications": len(visible),
                 "hidden_notifications": len(hidden), "held_notifications": len(held),
                 "events": events, "unresolved_artists": unresolved,

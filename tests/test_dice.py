@@ -132,7 +132,9 @@ def test_matching_location_window_and_status(index, spain):
               parse_event_page(page(start="2026-10-01T20:00:00+02:00"), MADRID),
               parse_event_page(page(status="EventPostponed", start="2027-09-24T21:00:00+02:00"), MADRID)]
     selected, unresolved, unknown = select_dice_events(events, index, START, START + timedelta(days=365), spain)
-    assert [e["id"] for e in selected] == ["dice:xe8o2l", "dice:ab12cd", "dice:xe8o2l"]
+    assert [e["id"] for e in selected] == ["dice:xe8o2l"] * 2 + ["dice:ab12cd", "dice:xe8o2l"]
+    assert selected[1]["artists"] == {} and selected[1]["performers"] == ["Unknown DJ"]
+    del selected[1]
     first = selected[0]
     assert first["artists"] == {"four": "Four Tet"} and first["source"] == "DICE"
     assert (first["date"], first["time"], first["city"], first["highlight"]) == ("2027-09-23", "20:00:00", "Madrid", "Madrid")

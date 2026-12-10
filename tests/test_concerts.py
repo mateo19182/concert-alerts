@@ -107,7 +107,7 @@ def test_event_titles_are_not_artist_matches(library, event):
     event["name"] = "Four Tet tribute"
     event["_embedded"]["attractions"] = [{"id": "tribute", "name": "Tribute Band"}]
     selected, unresolved, _ = select_events([event], ArtistIndex(read_library(library)))
-    assert selected == []
+    assert selected[0]["artists"] == {} and selected[0]["performers"] == ["Tribute Band"]
     assert unresolved[0]["name"] == "Tribute Band"
 
 
